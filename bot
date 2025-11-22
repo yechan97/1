@@ -1,0 +1,217 @@
+import discord
+from discord.ext import commands
+
+TOKEN = "MTQ0MTg4NzU2NjAzODA0MDczNw.GHIPRr.g658Zp2-LAgTKXPRWmZemWoV2bPNDYTU8D6__s"
+
+intents = discord.Intents.default()
+intents.members = True
+intents.guilds = True
+bot = commands.Bot(command_prefix="!", intents=intents)
+
+
+# -----------------------------------------------------
+# 역할 인원수 계산 함수
+# -----------------------------------------------------
+def count_role_members(guild, role_name):
+    role = discord.utils.get(guild.roles, name=role_name)
+    return len(role.members) if role else 0
+
+
+# -----------------------------------------------------
+# 버튼 View (레기온/직업/일벨 공용)
+# -----------------------------------------------------
+class RoleButtons(discord.ui.View):
+    def __init__(self, role_names, group_list, message, is_legion=False):
+        super().__init__(timeout=None)
+        self.role_names = role_names
+        self.group_list = group_list
+        self.message = message
+        self.is_legion = is_legion  # 레기온 여부
+
+        for r in role_names:
+            btn = discord.ui.Button(
+                label=f"{r} 👥0",
+                style=discord.ButtonStyle.secondary
+            )
+
+            async def callback(interaction, r=r):
+                await self.handle_click(interaction, r)
+
+            btn.callback = callback
+            self.add_item(btn)
+
+    # -------------------------------------------------
+    # 버튼 클릭 처리
+    # -------------------------------------------------
+    async def handle_click(self, interaction, clicked_role):
+        guild = interaction.guild
+        member = interaction.user
+
+        # -------------------------------------------------
+        # 🔒 레기온: 한번 선택하면 절대 변경 불가
+        # -------------------------------------------------
+        if self.is_legion:
+            already_has = any(r.name in self.group_list for r in member.roles)
+            if already_has:
+                return await interaction.response.send_message(
+                    "❌ 이미 레기온을 선택하셨습니다.\n레기온은 변경할 수 없습니다.",
+                    ephemeral=True
+                )
+
+        new_role = discord.utils.get(guild.roles, name=clicked_role)
+        if not new_role:
+            return await interaction.response.send_message(
+                "❌ 역할을 찾을 수 없습니다.",
+                ephemeral=True
+            )
+
+        # 기존 그룹 역할 제거 (레기온 제외 — A안 적용)
+        if not self.is_legion:
+            for r in member.roles:
+                if r.name in self.group_list and r != new_role:
+                    await member.remove_roles(r)
+
+        # 새 역할 추가
+        if new_role not in member.roles:
+            await member.add_roles(new_role)
+
+        await self.update_buttons(interaction)
+
+    # -------------------------------------------------
+    # 버튼 라벨 업데이트
+    # -------------------------------------------------
+    async def update_buttons(self, interaction=None):
+        guild = interaction.guild if interaction else self.message.guild
+
+        for item in self.children:
+            role_name = item.label.split(" ")[0]
+            count = count_role_members(guild, role_name)
+            item.label = f"{role_name} 👥{count}"
+
+        await self.message.edit(view=self)
+
+        if interaction:
+            await interaction.response.send_message(
+                "🔄 역할이 갱신되었습니다.",
+                ephemeral=True
+            )
+
+
+# -----------------------------------------------------
+# 지인 항상 마지막에 두는 레기온 목록 구성
+# -----------------------------------------------------
+def get_sorted_legions(guild):
+    base = ["낭만", "DANTASY", "한결", "F1"]
+    dynamic = []
+
+    for role in guild.roles:
+        if role.name.startswith("레기온_"):
+            dynamic.append(role.name.replace("레기온_", ""))
+
+    roles = base + dynamic
+
+    if "지인" in [r.name for r in guild.roles]:
+        roles.append("지인")
+
+    return roles
+
+
+# -----------------------------------------------------
+# /레기온_설치
+# -----------------------------------------------------
+@bot.tree.command(name="레기온_설치", description="레기온 선택 UI를 설치합니다.")
+async def install_legion(interaction: discord.Interaction):
+
+    roles = get_sorted_legions(interaction.guild)
+
+    embed = discord.Embed(
+        title="🔷 레기온 선택",
+        description="[레기온명] 닉네임/직업군으로 서버 프로필을 설정해주세요\n소속을 선택해주세요.\n레기온에 소속되어 있지 않은 분들은 ‘지인’을 선택해주시면 됩니다.",
+        color=0xC6DBDA
+    )
+
+    await interaction.response.send_message(embed=embed)
+    msg = await interaction.original_response()
+
+    view = RoleButtons(roles, roles, msg, is_legion=True)
+    await view.update_buttons()
+    await msg.edit(embed=embed, view=view)
+
+
+# -----------------------------------------------------
+# /레기온_추가
+# -----------------------------------------------------
+@bot.tree.command(name="레기온_추가", description="새로운 레기온 역할을 추가합니다.")
+async def add_legion(interaction: discord.Interaction, 이름: str):
+
+    guild = interaction.guild
+    role_name = f"레기온_{이름}"
+
+    exists = discord.utils.get(guild.roles, name=role_name)
+    if exists:
+        return await interaction.response.send_message("❌ 이미 존재하는 레기온입니다.", ephemeral=True)
+
+    await guild.create_role(name=role_name)
+    await interaction.response.send_message(f"✅ `{이름}` 레기온이 추가되었습니다.", ephemeral=True)
+
+
+# -----------------------------------------------------
+# /직업_설치
+# -----------------------------------------------------
+@bot.tree.command(name="직업_설치", description="직업 선택 UI를 설치합니다.")
+async def install_job(interaction: discord.Interaction):
+
+    roles = ["검성", "수호성", "살성", "궁성", "호법성", "치유성", "마도성", "정령성"]
+
+    embed = discord.Embed(
+        title="🎀 직업 선택",
+        description="직업을 선택하세요.",
+        color=0xFEE1E8
+    )
+
+    await interaction.response.send_message(embed=embed)
+    msg = await interaction.original_response()
+
+    view = RoleButtons(roles, roles, msg)
+    await view.update_buttons()
+    await msg.edit(embed=embed, view=view)
+
+
+# -----------------------------------------------------
+# /아이템레벨_설치
+# -----------------------------------------------------
+@bot.tree.command(name="아이템레벨_설치", description="아이템 레벨 UI를 생성합니다.")
+async def install_ilvl(interaction: discord.Interaction):
+
+    roles = [
+        "1600 미만", "1600+", "1700+", "1800+", "1900+",
+        "2000+", "2100+", "2200+", "2300+",
+        "2400+", "2500+", "2600+", "2700+",
+        "2800+", "2900+", "3000+"
+    ]
+
+    embed = discord.Embed(
+        title="📈 아이템 레벨 선택",
+        description="아이템 레벨을 선택하세요.",
+        color=0xFED7C3
+    )
+
+    await interaction.response.send_message(embed=embed)
+    msg = await interaction.original_response()
+
+    view = RoleButtons(roles, roles, msg)
+    await view.update_buttons()
+    await msg.edit(embed=embed, view=view)
+
+
+# -----------------------------------------------------
+# READY
+# -----------------------------------------------------
+@bot.event
+async def on_ready():
+    print(f"🚀 봇 실행됨: {bot.user}")
+    synced = await bot.tree.sync()
+    print(f"Slash Commands 등록 완료: {len(synced)}개")
+
+
+bot.run(TOKEN)
